@@ -1,0 +1,9 @@
+{
+  "name": "mac-screen",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@novnc/novnc": "^1.7.0",
+    "ws": "^8.23.3"
+  }
+}
