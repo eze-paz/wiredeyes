@@ -35,7 +35,7 @@ function connect() {
   rfb = new RFB($('screen'), s, { shared: true }); rfb.scaleViewport = true; rfb.background = '#16181c'; rfb.qualityLevel = 8;
   rfb.addEventListener('credentialsrequired', () => { ready = true; $('go').disabled = false; if (wanted) return sendLogin(); if (!$('msg').className) say('Sign in with your Mac account.'); ($('user').value ? $('pass') : $('user')).focus(); });
   rfb.addEventListener('connect', () => { shown = true; reason = ''; $('pass').value = ''; $('show').checked = false; $('pass').type = 'password'; $('box').hidden = true; rfb.focus(); });
-  rfb.addEventListener('securityfailure', (e) => { reason = 'The Mac did not accept that username or password.'; });
+  rfb.addEventListener('securityfailure', (e) => { reason = 'The Mac did not accept this: either the password is wrong, or this account may not use screen sharing.'; });
   rfb.addEventListener('clipboard', (e) => navigator.clipboard?.writeText(e.detail.text).catch(() => {}));
   rfb.addEventListener('disconnect', () => { ready = false; $('box').hidden = false; $('go').disabled = false; say(reason || (shown ? 'The connection ended.' : 'The Mac could not be reached.'), true); if (/not accept/.test(reason)) { reason = ''; connect(); } reason = ''; });
 }
