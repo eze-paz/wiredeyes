@@ -10,6 +10,7 @@
   #msg { margin: 0; color: #a9afb8; min-height: 1.5em; } #msg.bad { color: #ff9b8e; }
   label { display: grid; gap: 4px; font-size: 13px; color: #a9afb8; }
   input, button { font: inherit; padding: 9px 11px; border-radius: 6px; border: 1px solid #3d424b; background: #20242a; color: #e8eaed; }
+  .show { display: flex; align-items: center; gap: 8px; } .show input { margin: 0; }
   button { background: #3467d6; border-color: #3467d6; cursor: pointer; } button:disabled { opacity: .5; cursor: default; }
   input:focus-visible, button:focus-visible { outline: 2px solid #8fb0ff; outline-offset: 1px; }
 </style>
@@ -18,6 +19,7 @@
   <h1>Mac mini</h1><p id="msg" role="status">Connecting to the Mac…</p>
   <label>Mac username <input id="user" autocomplete="off" spellcheck="false"></label>
   <label>Mac password <input id="pass" type="password" autocomplete="off"></label>
+  <label class="show"><input id="show" type="checkbox"> Show password</label>
   <button id="go" disabled>Show screen</button>
 </form></div>
 <script type="module">
@@ -26,17 +28,18 @@ const $ = (id) => document.getElementById(id), ws = location.href.replace(/^http
 new WebSocket(ws + 'alive');
 $('user').value = localStorage.macUser || '';
 const say = (t, bad) => { $('msg').textContent = t; $('msg').className = bad ? 'bad' : ''; };
-function sendLogin() { wanted = false; say('Signing in…'); rfb.sendCredentials({ username: $('user').value, password: $('pass').value }); $('pass').value = ''; }
+function sendLogin() { wanted = false; say('Signing in… After a wrong password the Mac takes about 10 s to answer.'); rfb.sendCredentials({ username: $('user').value, password: $('pass').value }); $('go').disabled = true; }
 function connect() {
   ready = shown = false; $('go').disabled = !wanted; $('screen').replaceChildren();
   const s = new WebSocket(ws + 'screen'); s.addEventListener('close', (e) => { reason ||= e.reason; });
   rfb = new RFB($('screen'), s, { shared: true }); rfb.scaleViewport = true; rfb.background = '#16181c'; rfb.qualityLevel = 8;
   rfb.addEventListener('credentialsrequired', () => { ready = true; $('go').disabled = false; if (wanted) return sendLogin(); if (!$('msg').className) say('Sign in with your Mac account.'); ($('user').value ? $('pass') : $('user')).focus(); });
-  rfb.addEventListener('connect', () => { shown = true; reason = ''; $('box').hidden = true; rfb.focus(); });
+  rfb.addEventListener('connect', () => { shown = true; reason = ''; $('pass').value = ''; $('show').checked = false; $('pass').type = 'password'; $('box').hidden = true; rfb.focus(); });
   rfb.addEventListener('securityfailure', (e) => { reason = 'The Mac did not accept that username or password.'; });
   rfb.addEventListener('clipboard', (e) => navigator.clipboard?.writeText(e.detail.text).catch(() => {}));
   rfb.addEventListener('disconnect', () => { ready = false; $('box').hidden = false; $('go').disabled = false; say(reason || (shown ? 'The connection ended.' : 'The Mac could not be reached.'), true); if (/not accept/.test(reason)) { reason = ''; connect(); } reason = ''; });
 }
+$('show').addEventListener('change', (e) => { $('pass').type = e.target.checked ? 'text' : 'password'; });
 $('f').addEventListener('submit', (e) => { e.preventDefault(); localStorage.macUser = $('user').value; if (ready) sendLogin(); else { wanted = true; say('Connecting to the Mac…'); connect(); } });
 connect(); window.__rfb = () => rfb;
 </script></html>

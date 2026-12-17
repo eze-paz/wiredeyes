@@ -16,6 +16,8 @@ const server = http.createServer((q, r) => {
   const rel = p.slice(secret.length), file = rel === '' ? path.join(here, 'page.html') : path.join(lib, rel.replace(/^lib\//, ''));
   if (rel !== '' && (!rel.startsWith('lib/') || !file.startsWith(lib + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile())) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' });
+  // noVNC takes a secret number as long as the Mac's 4096-bit prime, which froze the page for 15 s; 512 bits are as safe here and quick
+  if (rel === 'lib/core/crypto/dh.js') { const t = fs.readFileSync(file, 'utf8'), short = t.replace('new Uint8Array(this._keyBytes)', 'new Uint8Array(Math.min(this._keyBytes, 64))'); if (short === t) console.error('dh.js has changed: signing in will be slow'); return r.end(short); }
   fs.createReadStream(file).pipe(r);
 });
 
