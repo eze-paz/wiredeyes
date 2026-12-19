@@ -24,6 +24,10 @@
 </form></div>
 <script type="module">
 import RFB from './lib/core/rfb.js';
+// The Mac often sends no cursor shape (or a blank one); noVNC then hides the pointer. Show a normal arrow instead.
+const A = ['W', 'WW', 'WBW', 'WBBW', 'WBBBW', 'WBBBBW', 'WBBBBBW', 'WBBBBBBW', 'WBBBBBBBW', 'WBBBBBBBBW', 'WBBBBBWWWWW', 'WBBWBBW', 'WBW WBBW', 'WW  WBBW', 'W    WBBW', '     WBBW', '      WW'];
+const px = new Uint8Array(11 * A.length * 4); A.forEach((r, y) => [...r].forEach((c, x) => { if (c === ' ') return; const i = (y * 11 + x) * 4, v = c === 'W' ? 255 : 0; px.set([v, v, v, 255], i); }));
+RFB.cursors.dot = { rgbaPixels: px, w: 11, h: A.length, hotx: 0, hoty: 0 };
 const $ = (id) => document.getElementById(id), ws = location.href.replace(/^http/, 'ws'); let rfb, ready = false, wanted = false, shown = false, reason = '';
 new WebSocket(ws + 'alive');
 $('user').value = localStorage.macUser || '';
@@ -32,7 +36,7 @@ function sendLogin() { wanted = false; say('Signing in… After a wrong password
 function connect() {
   ready = shown = false; $('go').disabled = !wanted; $('screen').replaceChildren();
   const s = new WebSocket(ws + 'screen'); s.addEventListener('close', (e) => { reason ||= e.reason; });
-  rfb = new RFB($('screen'), s, { shared: true }); rfb.scaleViewport = true; rfb.background = '#16181c'; rfb.qualityLevel = 8;
+  rfb = new RFB($('screen'), s, { shared: true }); rfb.scaleViewport = true; rfb.background = '#16181c'; rfb.qualityLevel = 8; rfb.showDotCursor = true;
   rfb.addEventListener('credentialsrequired', () => { ready = true; $('go').disabled = false; if (wanted) return sendLogin(); if (!$('msg').className) say('Sign in with your Mac account.'); ($('user').value ? $('pass') : $('user')).focus(); });
   rfb.addEventListener('connect', () => { shown = true; reason = ''; $('pass').value = ''; $('show').checked = false; $('pass').type = 'password'; $('box').hidden = true; rfb.focus(); });
   rfb.addEventListener('securityfailure', (e) => { reason = 'The Mac did not accept this: either the password is wrong, or this account may not use screen sharing.'; });

@@ -20,6 +20,7 @@ if (real) { await pg.waitForFunction(() => !/Connecting/.test(document.getElemen
 else { await pg.waitForFunction(() => document.getElementById('box').hidden, null, { timeout: 15000 }); await pg.waitForTimeout(700);
   const c = await pg.evaluate(() => { const k = document.querySelector('#screen canvas'), g = k.getContext('2d'), p = (x, y) => [...g.getImageData(x, y, 1, 1).data].slice(0, 3).join(); return [k.width + 'x' + k.height, p(10, 10), p(310, 10), p(10, 190), p(310, 190)]; });
   ok('picture', c.join(' ') === '320x200 255,0,0 0,255,0 0,0,255 255,255,255', c.join(' '));
+  const cur = await pg.evaluate(() => document.querySelector('#screen canvas').style.cursor); ok('a pointer shows when the Mac sends no cursor', /^url\(/.test(cur), cur.slice(0, 40));
   await pg.mouse.click(480, 300); await pg.keyboard.type('aB1'); await pg.keyboard.press('Enter'); await pg.waitForTimeout(400);
   ok('mouse', got.mouse.some((m) => m[0] === 1 && Math.abs(m[1] - 160) < 2 && Math.abs(m[2] - 100) < 2), JSON.stringify(got.mouse.at(-1)));
   ok('keys', [97, 66, 49, 65293].every((k) => got.keys.includes(k)), got.keys.join());
