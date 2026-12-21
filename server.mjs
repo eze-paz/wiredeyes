@@ -1,4 +1,4 @@
-// Mac screen: shows a device's screen in a window of its own. No account, nothing to install on the Mac.
+// Wiredeyes: shows a device's screen in a window of its own. No account, nothing to install on the Mac.
 // The picture travels through an existing `ssh` key connection to the device's screen sharing (port 5900).
 // Opening the app needs a code that renews once a month (scan the QR on first start with an authenticator
 // app). The code also encrypts the remembered usernames and passwords in devices.json. The page is served
@@ -47,7 +47,7 @@ const totpSecret = base32decode(gate.secret);
 let session = null; // { devices, month } once this month's code has been entered
 const find = (id) => session && session.devices.find((d) => d.id === id);
 const save = () => saveDevices(STORE, totpSecret, session.month, session.devices);
-const uri = 'otpauth://totp/' + encodeURIComponent('Mac screen monthly code') + '?secret=' + gate.secret + '&period=2592000&digits=6&algorithm=SHA1';
+const uri = 'otpauth://totp/' + encodeURIComponent('Wiredeyes monthly code') + '?secret=' + gate.secret + '&period=2592000&digits=6&algorithm=SHA1';
 
 const server = http.createServer(async (q, r) => {
   const p = decodeURIComponent(q.url.split('?')[0]);

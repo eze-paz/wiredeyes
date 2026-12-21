@@ -1,4 +1,4 @@
-# Installs Mac screen on this PC: checks Node, installs the dependencies, and creates the
+# Installs Wiredeyes on this PC: checks Node, installs the dependencies, and creates the
 # "Mac screen" shortcut on the desktop. Run it by right-clicking the file and choosing
 # "Run with PowerShell". Safe to run again at any time; it never touches gate.json or
 # devices.json, so the monthly code and the remembered devices stay as they are.
@@ -40,7 +40,7 @@ if (Test-Path "$here\node_modules\ws") {
 # 3. the desktop shortcut
 $step++
 $ws = New-Object -ComObject WScript.Shell
-$lnk = $ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Mac screen.lnk'))
+$lnk = $ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Wiredeyes.lnk'))
 $lnk.TargetPath = "$env:SystemRoot\System32\conhost.exe"
 $lnk.Arguments = '--headless "' + $node + '" server.mjs'
 $lnk.WorkingDirectory = $here

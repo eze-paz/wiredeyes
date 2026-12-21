@@ -1,7 +1,7 @@
-# Mac screen
+# Wiredeyes
 
 Shows a device's screen in a window of its own, over the existing `ssh` connection. Start it with the
-"Mac screen" desktop shortcut. Nothing is installed on the devices you watch, except what each one
+"Wiredeyes" desktop shortcut. Nothing is installed on the devices you watch, except what each one
 already needs (below).
 
 ## Installing it on another Windows PC
