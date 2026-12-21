@@ -1,2 +1,6 @@
 node_modules/
 *.lnk
+gate.json
+devices.json
+test-devices.json
+shot-*.png

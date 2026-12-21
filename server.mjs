@@ -1,50 +1,110 @@
-// Mac screen: shows the Mac mini's screen in a window of its own. No account, nothing to install on the Mac.
-// The picture travels through the existing `ssh macmini` connection to macOS Screen Sharing (port 5900 on the Mac).
-// The page is served on 127.0.0.1 only, under a secret address that changes at every start. The password stays in the page:
-// it is used to sign in to the Mac and never stored or logged. The app ends 10 s after its window is closed.
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import net from 'node:net';
+// Mac screen: shows a device's screen in a window of its own. No account, nothing to install on the Mac.
+// The picture travels through an existing `ssh` key connection to the device's screen sharing (port 5900).
+// Opening the app needs a code that renews once a month (scan the QR on first start with an authenticator
+// app). The code also encrypts the remembered usernames and passwords in devices.json. The page is served
+// on 127.0.0.1 only, under a secret address that changes at every start. The app ends 10 s after its window closes.
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import net from 'node:net'; import crypto from 'node:crypto';
 import { randomBytes } from 'node:crypto'; import { spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import QRCode from 'qrcode';
+import { base32, base32decode, totp, verify, monthIndex, loadDevices, saveDevices } from './gate.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url)), HOST = process.env.MAC_HOST || 'macmini';
-const SSH = 'C:/Windows/System32/OpenSSH/ssh.exe', secret = '/' + randomBytes(24).toString('hex') + '/';
+const here = path.dirname(fileURLToPath(import.meta.url)), SSH = 'C:/Windows/System32/OpenSSH/ssh.exe';
+const GATE = path.join(here, 'gate.json'), STORE = path.join(here, 'devices.json');
 const lib = path.join(here, 'node_modules', '@novnc', 'novnc'), types = { '.js': 'text/javascript', '.html': 'text/html; charset=utf-8' };
+const NAME = /^[A-Za-z0-9 ._\-]{1,40}$/, WORD = /^[A-Za-z0-9._\-]{1,80}$/, PORT = /^(6[0-5][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3})$/;
+const secretPath = '/' + randomBytes(24).toString('hex') + '/';
 
-const server = http.createServer((q, r) => {
+// the monthly code's secret: created on the first start and kept in gate.json (deleting it starts over)
+let gate;
+if (fs.existsSync(GATE)) gate = JSON.parse(fs.readFileSync(GATE, 'utf8'));
+else { gate = { secret: base32(randomBytes(20)), pending: true }; fs.writeFileSync(GATE, JSON.stringify(gate, null, 1)); }
+const totpSecret = base32decode(gate.secret);
+let session = null; // { devices, month } once this month's code has been entered
+const find = (id) => session && session.devices.find((d) => d.id === id);
+const save = () => saveDevices(STORE, totpSecret, session.month, session.devices);
+const uri = 'otpauth://totp/' + encodeURIComponent('Mac screen monthly code') + '?secret=' + gate.secret + '&period=2592000&digits=6&algorithm=SHA1';
+
+const server = http.createServer(async (q, r) => {
   const p = decodeURIComponent(q.url.split('?')[0]);
-  if (!p.startsWith(secret) || q.headers.host !== own) { r.writeHead(404); return r.end(); }
-  const rel = p.slice(secret.length), file = rel === '' ? path.join(here, 'page.html') : path.join(lib, rel.replace(/^lib\//, ''));
-  if (rel !== '' && (!rel.startsWith('lib/') || !file.startsWith(lib + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile())) { r.writeHead(404); return r.end(); }
-  r.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' });
-  // noVNC takes a secret number as long as the Mac's 4096-bit prime, which only makes signing in slower; 512 bits are as safe here and quick
-  if (rel === 'lib/core/crypto/dh.js') { const t = fs.readFileSync(file, 'utf8'), short = t.replace('new Uint8Array(this._keyBytes)', 'new Uint8Array(Math.min(this._keyBytes, 64))'); if (short === t) console.error('dh.js has changed: signing in will be slow'); return r.end(short); }
-  fs.createReadStream(file).pipe(r);
+  if (!p.startsWith(secretPath) || q.headers.host !== own) { r.writeHead(404); return r.end(); }
+  const rel = p.slice(secretPath.length);
+  const json = (code, o) => { r.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); r.end(JSON.stringify(o)); };
+  try {
+    if (rel === 'api/state') return json(200, session
+      ? { mode: 'ok', devices: session.devices.map(({ id, name, host, user, port, vuser, pass }) => ({ id, name, host, user, port, vuser, hasPass: !!pass })) }
+      : { mode: gate.pending ? 'setup' : 'gate' });
+    if (rel === 'qr.png') { if (gate.pending && !session) return r.end(await QRCode.toBuffer(uri, { margin: 1, width: 232 })); r.writeHead(404); return r.end(); }
+    // static files: the page, and noVNC from its folder; anything else falls through to the API below
+    if (rel === '' || rel.startsWith('lib/')) {
+      const file = rel === '' ? path.join(here, 'page.html') : path.join(lib, rel.slice(4));
+      if (rel !== '' && (!file.startsWith(lib + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile())) { r.writeHead(404); return r.end(); }
+      r.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' });
+      // noVNC takes a secret number as long as the Mac's 4096-bit prime, which only makes signing in slower; 512 bits are as safe here and quick
+      if (rel === 'lib/core/crypto/dh.js') { const t = fs.readFileSync(file, 'utf8'), short = t.replace('new Uint8Array(this._keyBytes)', 'new Uint8Array(Math.min(this._keyBytes, 64))'); if (short === t) console.error('dh.js has changed: signing in will be slow'); return r.end(short); }
+      return fs.createReadStream(file).pipe(r);
+    }
+    if (rel === 'api/unlock') {
+      const { code } = await body(q);
+      if (!verify(totpSecret, code)) return json(403, { error: 'That code did not work.' });
+      const loaded = loadDevices(STORE, totpSecret);
+      if (loaded.devices === null) return json(500, { error: 'The saved device list could not be opened. Deleting devices.json resets it.' });
+      session = { devices: loaded.devices, month: monthIndex() };
+      if (loaded.month !== session.month) save(); // re-encrypt with this month's key
+      if (gate.pending) { gate.pending = false; fs.writeFileSync(GATE, JSON.stringify(gate, null, 1)); }
+      return json(200, { ok: true });
+    }
+    if (!session) return json(403, { error: 'Locked.' });
+    if (rel === 'api/lock') { session = null; return json(200, { ok: true }); }
+    if (rel === 'api/device') {
+      const { id, name, host, user, port } = await body(q);
+      if (!NAME.test(name || '') || !WORD.test(host || '') || !WORD.test(user || '') || !PORT.test(String(port || ''))) return json(400, { error: 'Check the fields: name, address, user and port.' });
+      if (id) { const d = find(id); if (!d) return json(404, { error: 'No such device.' }); Object.assign(d, { name, host, user, port: +port }); }
+      else session.devices.push({ id: randomBytes(4).toString('hex'), name, host, user, port: +port, vuser: '', pass: '' });
+      save(); return json(200, { ok: true });
+    }
+    if (rel === 'api/device/remove') { const { id } = await body(q); const i = session.devices.findIndex((d) => d.id === id); if (i < 0) return json(404, { error: 'No such device.' }); session.devices.splice(i, 1); save(); return json(200, { ok: true }); }
+    if (rel === 'api/forget') { const d = find((await body(q)).id); if (!d) return json(404, { error: 'No such device.' }); d.vuser = ''; d.pass = ''; save(); return json(200, { ok: true }); }
+    if (rel === 'api/creds') {
+      const b = q.method === 'POST' ? await body(q) : {}, d = find(q.method === 'POST' ? b.id : new URL(q.url, 'http://x').searchParams.get('id'));
+      if (!d) return json(404, { error: 'No such device.' });
+      if (q.method === 'POST') { d.vuser = String(b.user || '').slice(0, 80); d.pass = String(b.pass || '').slice(0, 80); save(); return json(200, { ok: true }); }
+      return json(200, { user: d.vuser || '', pass: d.pass || '' });
+    }
+  } catch (e) { json(500, { error: 'Something went wrong.' }); }
 });
 
-// what carries the screen: ssh's standard input and output, or a plain connection in tests (TARGET=host:port)
-function open() {
+async function body(q) { const d = await new Promise((res) => { let s = ''; q.on('data', (c) => { if ((s += c).length > 1e5) q.destroy(); }); q.on('end', () => res(s)); }); try { return JSON.parse(d || '{}'); } catch { return {}; } }
+
+// what carries the screen: ssh's standard input and output to the device's port 5900, or a plain connection in tests (TARGET=host:port)
+function open(d) {
   if (process.env.TARGET) { const [h, p] = process.env.TARGET.split(':'), s = net.connect(+p, h); return { in: s, out: s, end: () => s.destroy(), on: (f) => { s.on('error', (e) => f(e.message)); s.on('close', () => f('')); } }; }
-  const c = spawn(SSH, ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-W', '127.0.0.1:5900', HOST], { windowsHide: true }); let err = '';
-  c.stderr.on('data', (d) => { err = (err + d).slice(-400); }); c.stdin.on('error', () => {});
+  const c = spawn(SSH, ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-W', '127.0.0.1:' + d.port, d.user + '@' + d.host], { windowsHide: true });
+  let err = ''; c.stderr.on('data', (x) => { err = (err + x).slice(-400); }); c.stdin.on('error', () => {});
   return { in: c.stdin, out: c.stdout, end: () => c.kill(), on: (f) => { c.on('error', (e) => f(e.message)); c.on('close', () => f(err)); } };
 }
 
 const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false }); let windows = 0, bye = setTimeout(() => process.exit(0), 90000);
 server.on('upgrade', (q, s, head) => {
-  const what = q.url === secret + 'screen' ? 'screen' : q.url === secret + 'alive' ? 'alive' : '';
+  const u = new URL(q.url, 'http://x');
+  const what = u.pathname === secretPath + 'screen' ? 'screen' : u.pathname === secretPath + 'alive' ? 'alive' : '';
   if (!what || q.headers.host !== own || q.headers.origin !== 'http://' + own) { s.destroy(); return; }
   wss.handleUpgrade(q, s, head, (ws) => {
     ws.on('error', () => {});
     if (what === 'alive') { windows++; clearTimeout(bye); ws.on('close', () => { if (--windows === 0) bye = setTimeout(() => process.exit(0), 10000); }); return; }
-    const t = open(); let done = false;
-    t.out.on('data', (d) => { if (ws.readyState === 1) { ws.send(d); if (ws.bufferedAmount > 8e6) { t.out.pause(); const i = setInterval(() => { if (ws.bufferedAmount < 1e6 || ws.readyState !== 1) { clearInterval(i); t.out.resume(); } }, 5); } } });
-    ws.on('message', (d) => { if (!done) t.in.write(d); }); ws.on('close', () => { done = true; t.end(); });
-    t.on((why) => { if (!done) { done = true; ws.close(1011, Buffer.from(why.trim().split('\n').pop() || 'The Mac closed the connection').subarray(0, 120).toString('utf8').replace(/\ufffd+$/, '')); } });
+    const d = find(u.searchParams.get('d'));
+    if (!d) return ws.close(1011, 'Unknown device');
+    const t = open(d); let done = false;
+    t.out.on('data', (x) => { if (ws.readyState === 1) { ws.send(x); if (ws.bufferedAmount > 8e6) { t.out.pause(); const i = setInterval(() => { if (ws.bufferedAmount < 1e6 || ws.readyState !== 1) { clearInterval(i); t.out.resume(); } }, 5); } } });
+    ws.on('message', (x) => { if (!done) t.in.write(x); }); ws.on('close', () => { done = true; t.end(); });
+    t.on((why) => { if (!done) { done = true; ws.close(1011, Buffer.from(why.trim().split('\n').pop() || 'The device closed the connection').subarray(0, 120).toString('utf8').replace(/\ufffd+$/, '')); } });
   });
 });
 
+if (process.argv[2] === '--code') { console.log("This month's code: " + totp(totpSecret)); console.log(uri); process.exit(0); }
+
 let own = ''; server.listen(0, '127.0.0.1', () => {
-  own = '127.0.0.1:' + server.address().port; const url = 'http://' + own + secret;
+  own = '127.0.0.1:' + server.address().port; const url = 'http://' + own + secretPath;
   if (process.env.NO_WINDOW) return console.log(url);
   const browser = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe'].find((f) => fs.existsSync(f));
   spawn(browser, ['--app=' + url, '--window-size=1500,950'], { detached: true, stdio: 'ignore' }).unref();

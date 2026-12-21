@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "@novnc/novnc": "^1.7.0",
+    "qrcode": "^1.5.4",
     "ws": "^8.23.3"
   }
 }

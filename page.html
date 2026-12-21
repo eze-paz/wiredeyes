@@ -3,47 +3,138 @@
   :root { color-scheme: dark; font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
   html, body { height: 100%; margin: 0; background: #16181c; color: #e8eaed; overflow: hidden; }
   #screen { position: absolute; inset: 0; }
-  #box { position: absolute; inset: 0; display: grid; place-items: center; }
+  #back-live { position: absolute; top: 10px; left: 10px; z-index: 10; background: rgba(22,24,28,.75); border-color: #3d424b; }
+  #back-live:hover { background: rgba(52,103,214,.85); border-color: #3467d6; }
+  #box { position: absolute; inset: 0; display: grid; place-items: center; overflow: auto; padding: 20px; }
   #box[hidden] { display: none; }
-  form { width: 300px; display: grid; gap: 12px; }
+  .card { width: 340px; display: grid; gap: 12px; align-content: start; }
+  .card[hidden] { display: none; }
   h1 { font-size: 20px; font-weight: 600; margin: 0; }
-  #msg { margin: 0; color: #a9afb8; min-height: 1.5em; } #msg.bad { color: #ff9b8e; }
+  .msg { margin: 0; color: #a9afb8; min-height: 1.5em; } .msg.bad { color: #ff9b8e; }
   label { display: grid; gap: 4px; font-size: 13px; color: #a9afb8; }
   input, button { font: inherit; padding: 9px 11px; border-radius: 6px; border: 1px solid #3d424b; background: #20242a; color: #e8eaed; }
+  button { cursor: pointer; } button:hover { filter: brightness(1.2); }
   .show { display: flex; align-items: center; gap: 8px; } .show input { margin: 0; }
-  button { background: #3467d6; border-color: #3467d6; cursor: pointer; } button:disabled { opacity: .5; cursor: default; }
+  .go { background: #3467d6; border-color: #3467d6; }
   input:focus-visible, button:focus-visible { outline: 2px solid #8fb0ff; outline-offset: 1px; }
+  button:disabled { opacity: .5; cursor: default; filter: none; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 46vh; overflow: auto; }
+  li { border: 1px solid #3d424b; border-radius: 8px; padding: 10px 12px; display: grid; gap: 8px; }
+  .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+  .name { font-weight: 600; } .meta { color: #a9afb8; font-size: 13px; }
+  .btns { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .small { padding: 5px 10px; font-size: 13px; }
+  .link { background: none; border: none; color: #8fb0ff; padding: 0; font-size: 13px; text-decoration: underline; }
+  #qr { width: 200px; height: 200px; background: #fff; padding: 6px; border-radius: 8px; justify-self: center; }
+  details { border: 1px solid #3d424b; border-radius: 8px; padding: 10px 12px; } summary { cursor: pointer; }
 </style>
 <div id="screen"></div>
-<div id="box"><form id="f">
-  <h1>Mac mini</h1><p id="msg" role="status">Connecting to the Mac…</p>
-  <label>Mac username <input id="user" autocomplete="off" spellcheck="false"></label>
-  <label>Mac password <input id="pass" type="password" autocomplete="off"></label>
-  <label class="show"><input id="show" type="checkbox"> Show password</label>
-  <button id="go" disabled>Show screen</button>
-</form></div>
+<button id="back-live" type="button" hidden>Devices</button>
+<div id="box">
+  <div id="v-setup" class="card" hidden><h1>Welcome to Mac screen</h1>
+    <p class="msg">Scan this code with your phone's authenticator app, then enter the 6 digits it shows. The app will ask for a new code every month.</p>
+    <img id="qr" alt="The monthly code, as a QR">
+    <form id="f-setup"><label>6-digit code <input id="setup-code" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+    <button id="activate" class="go">Activate</button></form>
+    <p class="msg" id="m-setup" role="status"></p></div>
+  <div id="v-gate" class="card" hidden><h1>Mac screen</h1>
+    <form id="f-gate"><label>This month's code <input id="gate-code" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+    <button id="unlock" class="go">Open</button></form>
+    <p class="msg" id="m-gate" role="status">The code renews once a month.</p></div>
+  <div id="v-devices" class="card" hidden>
+    <div class="row"><h1>Devices</h1><button id="lock" class="link" type="button">Lock</button></div>
+    <ul id="list"></ul>
+    <details><summary>Add a device</summary>
+      <div class="card" style="width:auto; margin-top:10px">
+        <label>Name <input id="nd-name" autocomplete="off" spellcheck="false" placeholder="Living room PC"></label>
+        <label>Address <input id="nd-host" autocomplete="off" spellcheck="false" placeholder="192.168.1.40 or name"></label>
+        <label>SSH user <input id="nd-user" autocomplete="off" spellcheck="false"></label>
+        <label>VNC port <input id="nd-port" value="5900" autocomplete="off" spellcheck="false"></label>
+        <button id="nd-add" class="go">Add</button>
+        <p class="msg" id="m-devices" role="status"></p></div></details></div>
+  <div id="v-form" class="card" hidden><h1 id="ftitle">Sign in</h1><p id="msg" class="msg" role="status">Connecting…</p>
+    <form id="f"><label>Username <input id="user" autocomplete="off" spellcheck="false"></label>
+    <label>Password <input id="pass" type="password" autocomplete="off"></label>
+    <label class="show"><input id="show" type="checkbox"> Show password</label>
+    <div class="row"><button id="back" class="link" type="button">Back to devices</button><button id="go" class="go">Show screen</button></div></form></div>
+</div>
 <script type="module">
 import RFB from './lib/core/rfb.js';
 // The Mac often sends no cursor shape (or a blank one); noVNC then hides the pointer. Show a normal arrow instead.
 const A = ['W', 'WW', 'WBW', 'WBBW', 'WBBBW', 'WBBBBW', 'WBBBBBW', 'WBBBBBBW', 'WBBBBBBBW', 'WBBBBBBBBW', 'WBBBBBWWWWW', 'WBBWBBW', 'WBW WBBW', 'WW  WBBW', 'W    WBBW', '     WBBW', '      WW'];
 const px = new Uint8Array(11 * A.length * 4); A.forEach((r, y) => [...r].forEach((c, x) => { if (c === ' ') return; const i = (y * 11 + x) * 4, v = c === 'W' ? 255 : 0; px.set([v, v, v, 255], i); }));
 RFB.cursors.dot = { rgbaPixels: px, w: 11, h: A.length, hotx: 0, hoty: 0 };
-const $ = (id) => document.getElementById(id), ws = location.href.replace(/^http/, 'ws'); let rfb, ready = false, wanted = false, shown = false, reason = '';
+const $ = (id) => document.getElementById(id), base = location.pathname, ws = location.href.replace(/^http/, 'ws');
+const api = async (p, b) => { const o = b ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) } : {}; const r = await fetch(base + p, o); return r.json(); };
+const show = (v) => ['setup', 'gate', 'devices', 'form'].forEach((x) => $('v-' + x).hidden = x !== v);
+const say = (id, t, bad) => { const e = $(id); e.textContent = t; e.className = 'msg' + (bad ? ' bad' : ''); };
 new WebSocket(ws + 'alive');
-$('user').value = localStorage.macUser || '';
-const say = (t, bad) => { $('msg').textContent = t; $('msg').className = bad ? 'bad' : ''; };
-function sendLogin() { wanted = false; say('Signing in… After a wrong password the Mac takes about 10 s to answer.'); rfb.sendCredentials({ username: $('user').value, password: $('pass').value }); $('go').disabled = true; }
+let rfb, cur = null, creds = null, ready = false, wanted = false, shown = false, reason = '', leaving = false;
+
+// ---- device list ----
+function renderDevices(devs) {
+  const l = $('list'); l.replaceChildren();
+  for (const d of devs) {
+    const li = document.createElement('li');
+    li.innerHTML = '<div class="row"><span class="name"></span><span class="meta"></span></div><div class="meta"></div><div class="btns"><button class="go small" type="button">Connect</button><button class="link small" type="button">Forget password</button><button class="link small" type="button">Remove</button></div>';
+    li.querySelector('.name').textContent = d.name;
+    li.querySelectorAll('.meta')[0].textContent = d.hasPass ? 'password saved' : '';
+    li.querySelectorAll('.meta')[1].textContent = d.user + '@' + d.host + ':' + d.port;
+    const [c, f, rm] = li.querySelectorAll('button');
+    c.addEventListener('click', () => openDevice(d));
+    f.hidden = !d.hasPass;
+    f.addEventListener('click', async () => { await api('api/forget', { id: d.id }); refresh(); });
+    rm.addEventListener('click', async () => { if (confirm('Remove ' + d.name + '?')) { await api('api/device/remove', { id: d.id }); refresh(); } });
+    l.append(li);
+  }
+}
+const refresh = async () => renderDevices((await api('api/state')).devices);
+
+// ---- viewer ----
+function sayForm(t, bad) { $('msg').textContent = t; $('msg').className = 'msg' + (bad ? ' bad' : ''); }
+function sendLogin() { wanted = false; sayForm('Signing in… A wrong password can take a few seconds to be refused.'); rfb.sendCredentials({ username: $('user').value, password: $('pass').value }); $('go').disabled = true; }
+async function openDevice(d) {
+  cur = d; creds = d.hasPass ? await api('api/creds?id=' + d.id) : null;
+  $('ftitle').textContent = d.name; show('form'); $('box').hidden = false;
+  $('user').value = (creds && creds.user) || d.vuser || ''; $('pass').value = (creds && creds.pass) || '';
+  sayForm('Connecting to ' + d.name + '…');
+  connect();
+}
 function connect() {
   ready = shown = false; $('go').disabled = !wanted; $('screen').replaceChildren();
-  const s = new WebSocket(ws + 'screen'); s.addEventListener('close', (e) => { reason ||= e.reason; });
+  const s = new WebSocket(ws + 'screen?d=' + cur.id); s.addEventListener('close', (e) => { reason ||= e.reason; });
   rfb = new RFB($('screen'), s, { shared: true }); rfb.scaleViewport = true; rfb.background = '#16181c'; rfb.qualityLevel = 8; rfb.showDotCursor = true;
-  rfb.addEventListener('credentialsrequired', () => { ready = true; $('go').disabled = false; if (wanted) return sendLogin(); if (!$('msg').className) say('Sign in with your Mac account.'); ($('user').value ? $('pass') : $('user')).focus(); });
-  rfb.addEventListener('connect', () => { shown = true; reason = ''; $('pass').value = ''; $('show').checked = false; $('pass').type = 'password'; $('box').hidden = true; rfb.focus(); });
-  rfb.addEventListener('securityfailure', (e) => { reason = 'The Mac did not accept this: either the password is wrong, or this account may not use screen sharing.'; });
+  rfb.addEventListener('credentialsrequired', () => { ready = true; $('go').disabled = false; if (wanted || (creds && creds.pass)) return sendLogin(); sayForm('Sign in with the account for ' + cur.name + '.'); ($('user').value ? $('pass') : $('user')).focus(); });
+  rfb.addEventListener('connect', () => { shown = true; reason = ''; const u = $('user').value, p = $('pass').value; api('api/creds', { id: cur.id, user: u, pass: p }); $('pass').value = ''; $('show').checked = false; $('pass').type = 'password'; $('box').hidden = true; $('back-live').hidden = false; rfb.focus(); });
+  rfb.addEventListener('securityfailure', () => { reason = 'The device did not accept this: either the password is wrong, or this account may not use screen sharing.'; });
   rfb.addEventListener('clipboard', (e) => navigator.clipboard?.writeText(e.detail.text).catch(() => {}));
-  rfb.addEventListener('disconnect', () => { ready = false; $('box').hidden = false; $('go').disabled = false; say(reason || (shown ? 'The connection ended.' : 'The Mac could not be reached.'), true); if (/not accept/.test(reason)) { reason = ''; connect(); } reason = ''; });
+  rfb.addEventListener('disconnect', () => { ready = false; creds = null; $('pass').value = ''; $('back-live').hidden = true; $('box').hidden = false; $('go').disabled = false;
+    if (leaving) { leaving = false; show('devices'); refresh(); return; }
+    show('form'); sayForm(reason || (shown ? 'The connection ended.' : 'The device could not be reached.'), true); if (/not accept/.test(reason)) { reason = ''; connect(); } reason = ''; });
 }
-$('show').addEventListener('change', (e) => { $('pass').type = e.target.checked ? 'text' : 'password'; });
-$('f').addEventListener('submit', (e) => { e.preventDefault(); localStorage.macUser = $('user').value; if (ready) sendLogin(); else { wanted = true; say('Connecting to the Mac…'); connect(); } });
-connect(); window.__rfb = () => rfb;
+$('back').addEventListener('click', () => { leaving = true; try { rfb?.disconnect(); } catch {} show('devices'); refresh(); });
+$('back-live').addEventListener('click', () => { leaving = true; try { rfb?.disconnect(); } catch {} show('devices'); refresh(); });
+$('f').addEventListener('submit', (e) => { e.preventDefault(); if (ready) sendLogin(); else if (!shown) { wanted = true; sayForm('Connecting…'); connect(); } });
+
+// ---- monthly code ----
+async function enterCode(input) {
+  const r = await api('api/unlock', { code: $(input).value.trim() });
+  if (!r.ok) return say(input === 'setup-code' ? 'm-setup' : 'm-gate', r.error || 'That code did not work.', true);
+  $(input).value = ''; refresh(); show('devices');
+}
+$('f-setup').addEventListener('submit', (e) => { e.preventDefault(); enterCode('setup-code'); });
+$('f-gate').addEventListener('submit', (e) => { e.preventDefault(); enterCode('gate-code'); });
+$('lock').addEventListener('click', async () => { await api('api/lock'); show('gate'); });
+$('nd-add').addEventListener('click', async () => {
+  const r = await api('api/device', { name: $('nd-name').value.trim(), host: $('nd-host').value.trim(), user: $('nd-user').value.trim(), port: $('nd-port').value.trim() });
+  if (!r.ok) return say('m-devices', r.error || 'Could not add it.', true);
+  ['nd-name', 'nd-host', 'nd-user'].forEach((x) => $(x).value = ''); $('nd-port').value = 5900; refresh();
+});
+
+// ---- start ----
+(async () => { const st = await api('api/state');
+  if (st.mode === 'setup') { $('qr').src = base + 'qr.png'; show('setup'); }
+  else if (st.mode === 'gate') show('gate');
+  else { renderDevices(st.devices); show('devices'); } })();
+window.__rfb = () => rfb;
 </script></html>
