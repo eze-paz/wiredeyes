@@ -7,8 +7,8 @@ already needs (below).
 ## Installing it on another Windows PC
 
 Copy this whole folder there (including `node_modules` and, if you want the same code and devices,
-`gate.json` and `devices.json`), then run `install.ps1` by right-clicking it and choosing "Run with
-PowerShell". It installs Node.js LTS if it is missing (Windows asks for administrator rights only
+`gate.json` and `devices.json`), then double-click `Install Wiredeyes.cmd` (or run `install.ps1` by
+right-clicking it and choosing "Run with PowerShell"). It installs Node.js LTS if it is missing (Windows asks for administrator rights only
 in that case), installs the app dependencies, and creates the desktop shortcut. A winget installation
 is tried first; otherwise a fixed, checksum-verified MSI from nodejs.org is used. It is safe to run
 again at any time and never touches the saved code or devices.
