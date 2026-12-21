@@ -32,15 +32,15 @@
 <button id="back-live" type="button" hidden>Devices</button>
 <div id="box">
   <div id="v-setup" class="card" hidden><h1>Welcome to Wiredeyes</h1>
-    <p class="msg">Scan this code with your phone's authenticator app, then enter the 6 digits it shows. The app will ask for a new code every month.</p>
+    <p class="msg">Scan this code with your phone's authenticator app, then enter the 6 digits it shows.</p>
     <img id="qr" alt="The monthly code, as a QR">
     <form id="f-setup"><label>6-digit code <input id="setup-code" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
     <button id="activate" class="go">Activate</button></form>
     <p class="msg" id="m-setup" role="status"></p></div>
   <div id="v-gate" class="card" hidden><h1>Wiredeyes</h1>
-    <form id="f-gate"><label>This month's code <input id="gate-code" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+    <form id="f-gate"><label>6-digit code <input id="gate-code" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
     <button id="unlock" class="go">Open</button></form>
-    <p class="msg" id="m-gate" role="status">The code renews once a month.</p></div>
+    <p class="msg" id="m-gate" role="status">The code from your authenticator app, renewed every 30 seconds.</p></div>
   <div id="v-devices" class="card" hidden>
     <div class="row"><h1>Devices</h1><button id="lock" class="link" type="button">Lock</button></div>
     <ul id="list"></ul>

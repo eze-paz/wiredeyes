@@ -137,7 +137,7 @@ server.on('upgrade', (q, s, head) => {
   });
 });
 
-if (process.argv[2] === '--code') { console.log("This month's code: " + totp(totpSecret)); console.log(uri); process.exit(0); }
+if (process.argv[2] === '--code') { console.log('Code now (renews every 30 s): ' + totp30(totpSecret)); console.log("This month's code: " + totp(totpSecret)); console.log(uri); process.exit(0); }
 
 let own = ''; server.listen(0, '127.0.0.1', () => {
   own = '127.0.0.1:' + server.address().port; const url = 'http://' + own + secretPath;

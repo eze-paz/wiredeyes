@@ -6,7 +6,15 @@
 import crypto from 'node:crypto'; import fs from 'node:fs';
 
 export const PERIOD = 2592000; // 30 days, in seconds
+export const STEP = 30; // what a normal authenticator app counts in
 export const monthIndex = (t = Date.now()) => Math.floor(t / 1000 / PERIOD);
+
+const digits = (secret, counter) => {
+  const buf = Buffer.alloc(8); buf.writeBigUInt64BE(BigInt(counter));
+  const h = crypto.createHmac('sha1', secret).update(buf).digest();
+  const o = h[19] & 15;
+  return String(((h[o] & 127) << 24 | h[o + 1] << 16 | h[o + 2] << 8 | h[o + 3]) % 1e6).padStart(6, '0');
+};
 
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 export function base32(buf) {
@@ -21,18 +29,19 @@ export function base32decode(s) {
   return Buffer.from(out);
 }
 
-export function totp(secret, m = monthIndex()) {
-  const buf = Buffer.alloc(8); buf.writeBigUInt64BE(BigInt(m));
-  const h = crypto.createHmac('sha1', secret).update(buf).digest();
-  const o = h[19] & 15;
-  return String(((h[o] & 127) << 24 | h[o + 1] << 16 | h[o + 2] << 8 | h[o + 3]) % 1e6).padStart(6, '0');
-}
+export function totp(secret, m = monthIndex()) { return digits(secret, m); }
+// what a normal authenticator app shows: a code that renews every 30 seconds
+export function totp30(secret, t = Date.now()) { return digits(secret, Math.floor(t / 1000 / STEP)); }
 
-// accepts this month's code, and the previous/next one to forgive clock drift at a month boundary
+const eq = (a, b) => crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+// accepts what the phone shows: the 30-second code (the previous and next one too, for clock drift),
+// or this month's code with its neighbours, for an app that did honour the 30-day period in the QR
 export function verify(secret, code, t = Date.now()) {
   const c = String(code || '').padStart(6, '0').slice(-6);
-  const m = monthIndex(t);
-  return [-1, 0, 1].some((d) => crypto.timingSafeEqual(Buffer.from(totp(secret, m + d)), Buffer.from(c)));
+  const m = monthIndex(t), s = Math.floor(t / 1000 / STEP);
+  return [-1, 0, 1].some((d) => eq(totp30(secret, t + d * STEP * 1000), c)) ||
+         [-1, 0, 1].some((d) => eq(totp(secret, m + d), c));
 }
 
 const keyFor = (secret, code) => Buffer.from(crypto.hkdfSync('sha256', Buffer.concat([Buffer.from(String(code)), Buffer.from(secret)]), Buffer.from('mac-screen-monthly'), Buffer.from('device passwords'), 32));

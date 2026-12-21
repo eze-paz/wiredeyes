@@ -16,10 +16,10 @@ again at any time and never touches the saved code or devices.
 ## First start and the monthly code
 
 The first start shows a QR code: scan it with your phone's authenticator app, then type the 6 digits
-it shows. The code renews once a month and the app asks for the new one at the first start of each
-month. That code is also the key that encrypts the remembered passwords, so nobody who copies this
-folder can read them without it. If your authenticator app cannot show a monthly code (it must accept
-a 30-day period), run `node server.mjs --code` here to see this month's code.
+it shows (the normal ones that renew every 30 seconds — and a monthly code also works, for apps that
+honour the 30-day period in the QR). That code is also the key that encrypts the remembered passwords, so nobody who copies this
+folder can read them without it. Run `node server.mjs --code` to see the current code on screen, for example if you
+lost the paired phone.
 
 Deleting `gate.json` starts the code setup over. Deleting `devices.json` forgets the devices and
 passwords.
