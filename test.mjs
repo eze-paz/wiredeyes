@@ -18,7 +18,7 @@ await new Promise((r) => fake.listen(0, '127.0.0.1', r));
 for (const f of ['gate.json', 'devices.json']) fs.rmSync(f, { force: true });
 const app = spawn(process.execPath, ['server.mjs'], { env: { ...process.env, NO_WINDOW: '1', TARGET: '127.0.0.1:' + fake.address().port } });
 app.stderr.on('data', (d) => process.stderr.write('[server] ' + d));
-const url = await new Promise((r) => app.stdout.once('data', (d) => r(String(d).trim())));
+const url = await new Promise((r) => app.stdout.once('data', (d) => r(String(d).trim()))), FPORT = fake.address().port;
 const code = totp(base32decode(JSON.parse(fs.readFileSync('gate.json', 'utf8')).secret));
 const gone = new Promise((r) => app.on('exit', r)); let bad = 0;
 const ok = (n, v, i = '') => { console.log((v ? 'ok    ' : 'FAIL  ') + n + ' ' + i); if (!v) bad = 1; };
@@ -43,14 +43,18 @@ await pg.waitForFunction(() => /did not work/.test(document.getElementById('m-ga
 ok('a wrong code is refused at the door too', true);
 await pg.fill('#gate-code', code); await pg.click('#unlock'); await pg.waitForSelector('#v-devices:not([hidden])');
 await pg.click('#v-devices summary');
-await pg.fill('#nd-name', 'Test PC'); await pg.fill('#nd-host', 'testpc'); await pg.fill('#nd-user', 'tester'); await pg.fill('#nd-port', '5900');
+await pg.fill('#nd-name', 'Test PC'); await pg.fill('#nd-host', '127.0.0.1'); await pg.fill('#nd-user', 'tester'); await pg.fill('#nd-port', String(FPORT));
 await pg.click('#nd-add'); await pg.waitForSelector('#list li');
 const id = await pg.evaluate(() => fetch(location.pathname + 'api/state').then((r) => r.json()).then((s) => s.devices[0].id));
 ok('a device can be added', /^[0-9a-f]{8}$/.test(id), id);
 await pg.fill('#nd-name', 'x'); await pg.fill('#nd-host', '../bad host'); await pg.fill('#nd-user', 'tester'); await pg.click('#nd-add');
 await pg.waitForFunction(() => /Check the fields/.test(document.getElementById('m-devices').textContent), null, { timeout: 8000 });
 ok('a bad address is refused', (await pg.locator('#list li').count()) === 1);
-await pg.click('#list li button'); await pg.waitForSelector('#v-form:not([hidden])');
+ok('nearby is a list', Array.isArray(await pg.evaluate(() => fetch(location.pathname + 'api/nearby').then((r) => r.json()))));
+const eps = await pg.evaluate((i) => fetch(location.pathname + 'api/state').then((r) => r.json()).then((st) => st.devices[0].endpoints), id);
+ok('a new device remembers a direct endpoint', eps.length === 1 && eps[0].kind === 'direct' && eps[0].seen === 0, JSON.stringify(eps));
+await pg.click('#list li button'); await pg.waitForFunction(() => /via local network/.test(document.getElementById('via').textContent), null, { timeout: 15000 });
+ok('a reachable LAN endpoint is picked and named', true);
 await pg.fill('#user', 'Ezequiel'); await pg.fill('#pass', 's3cret!');
 await pg.click('#go'); // the button enables when the device asks to sign in
 await pg.waitForSelector('#box[hidden]', { state: 'attached', timeout: 15000 }); await pg.waitForTimeout(700);
@@ -60,6 +64,16 @@ ok('the page replaces a missing pointer with its own arrow', await pg.evaluate((
 await pg.mouse.click(480, 300); await pg.keyboard.type('aB1'); await pg.keyboard.press('Enter'); await pg.waitForTimeout(400);
 ok('mouse', got.mouse.some((m) => m[0] === 1 && Math.abs(m[1] - 160) < 2 && Math.abs(m[2] - 100) < 2), JSON.stringify(got.mouse.at(-1)));
 ok('keys', [97, 66, 49, 65293].every((k) => got.keys.includes(k)), got.keys.join());
+await pg.click('#back-live'); await pg.waitForSelector('#v-devices:not([hidden])'); // leave the live screen first
+if (!await pg.isVisible('#nd-name')) await pg.click('#v-devices summary'); // open the panel only if closed
+await pg.fill('#nd-name', 'SSH only'); await pg.fill('#nd-host', '127.0.0.1'); await pg.fill('#nd-user', 'tester'); await pg.fill('#nd-port', '59999');
+await pg.click('#nd-add'); await pg.waitForFunction(() => document.querySelectorAll('#list li').length === 2, null, { timeout: 8000 });
+await pg.locator('#list li').nth(1).locator('button').first().click();
+await pg.waitForFunction(() => /via SSH tunnel/.test(document.getElementById('via').textContent), null, { timeout: 15000 });
+await pg.fill('#user', 'Ezequiel'); await pg.fill('#pass', 's3cret!'); // first sign-in on this device is manual
+await pg.click('#go');
+await pg.waitForSelector('#box[hidden]', { state: 'attached', timeout: 15000 });
+ok('a dead LAN endpoint falls back to the ssh tunnel', true);
 const creds = await pg.evaluate((i) => fetch(location.pathname + 'api/creds?id=' + i).then((r) => r.json()), id);
 ok('the password is remembered after a working sign-in', creds.user === 'Ezequiel' && creds.pass === 's3cret!', JSON.stringify(creds));
 await pg.click('#back-live'); await pg.waitForSelector('#v-devices:not([hidden])');

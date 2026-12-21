@@ -8,12 +8,36 @@ import { randomBytes } from 'node:crypto'; import { spawn } from 'node:child_pro
 import { WebSocketServer } from 'ws';
 import QRCode from 'qrcode';
 import { base32, base32decode, totp, verify, monthIndex, loadDevices, saveDevices } from './gate.mjs';
+import { Bonjour } from 'bonjour-service';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), SSH = 'C:/Windows/System32/OpenSSH/ssh.exe';
 const GATE = path.join(here, 'gate.json'), STORE = path.join(here, 'devices.json');
 const lib = path.join(here, 'node_modules', '@novnc', 'novnc'), types = { '.js': 'text/javascript', '.html': 'text/html; charset=utf-8' };
 const NAME = /^[A-Za-z0-9 ._\-]{1,40}$/, WORD = /^[A-Za-z0-9._\-]{1,80}$/, PORT = /^(6[0-5][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3})$/;
 const secretPath = '/' + randomBytes(24).toString('hex') + '/';
+
+// Devices are identities, not addresses: each one keeps a list of ways to reach it. A direct or tunnel
+// endpoint is probed with a quick TCP connect (first answer wins, so same-LAN traffic skips the hub);
+// if none answers, the ssh tunnel is the fallback. Nearby devices are found by browsing the LAN's
+// screen-sharing advertisements (mDNS); they only ever suggest, and a device's endpoints say where it was seen.
+const lastSeenPick = {}; let mDNS = new Map();
+try { const bon = new Bonjour(); bon.find({ type: 'rfb' }, (svc) => { const a = (svc.addresses || []).find((x) => net.isIP(x)) || svc.host; if (a) mDNS.set(a + ':' + svc.port, { name: svc.name || 'Device', host: a, port: svc.port, seen: Date.now() }); });
+  setInterval(() => { const cut = Date.now() - 120000; for (const [k, v] of mDNS) if (v.seen < cut) mDNS.delete(k); }, 30000).unref(); } catch {}
+
+function pick(d) {
+  const eps = (d.endpoints || []).filter((e) => e.kind !== 'ssh'), tried = new Set(); let left = eps.length;
+  return new Promise((res) => {
+    const live = new Set(); let done = false;
+    const finish = (ep) => { if (done) return; done = true; for (const s of live) s.destroy(); res(ep); };
+    const timer = setTimeout(() => finish(null), 1200);
+    if (!left) { clearTimeout(timer); return finish(null); }
+    for (const e of eps) { const k = e.addr + ':' + e.port; if (tried.has(k)) { if (--left <= 0) { clearTimeout(timer); finish(null); } continue; } tried.add(k);
+      const s = net.connect(+e.port, e.addr); live.add(s);
+      s.on('connect', () => { clearTimeout(timer); finish(e); });
+      s.on('error', () => {});
+      s.on('close', () => { live.delete(s); if (--left <= 0 && !done) { clearTimeout(timer); finish(null); } });
+      s.setTimeout(1200, () => s.destroy()); } });
+}
 
 // the monthly code's secret: created on the first start and kept in gate.json (deleting it starts over)
 let gate;
@@ -32,8 +56,9 @@ const server = http.createServer(async (q, r) => {
   const json = (code, o) => { r.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); r.end(JSON.stringify(o)); };
   try {
     if (rel === 'api/state') return json(200, session
-      ? { mode: 'ok', devices: session.devices.map(({ id, name, host, user, port, vuser, pass }) => ({ id, name, host, user, port, vuser, hasPass: !!pass })) }
+      ? { mode: 'ok', devices: session.devices.map(({ id, name, host, user, port, vuser, pass, endpoints }) => ({ id, name, host, user, port, vuser, hasPass: !!pass, endpoints: (endpoints || []).filter((e) => e.kind !== 'ssh').map(({ kind, addr, port, seen }) => ({ kind, addr, port, seen })) })), nearby: [...mDNS.values()] }
       : { mode: gate.pending ? 'setup' : 'gate' });
+    if (rel === 'api/nearby') return json(200, [...mDNS.values()]);
     if (rel === 'qr.png') { if (gate.pending && !session) return r.end(await QRCode.toBuffer(uri, { margin: 1, width: 232 })); r.writeHead(404); return r.end(); }
     // static files: the page, and noVNC from its folder; anything else falls through to the API below
     if (rel === '' || rel.startsWith('lib/')) {
@@ -50,17 +75,26 @@ const server = http.createServer(async (q, r) => {
       const loaded = loadDevices(STORE, totpSecret);
       if (loaded.devices === null) return json(500, { error: 'The saved device list could not be opened. Deleting devices.json resets it.' });
       session = { devices: loaded.devices, month: monthIndex() };
-      if (loaded.month !== session.month) save(); // re-encrypt with this month's key
+      let moved = false;
+      for (const d of session.devices) if (!d.endpoints) { d.endpoints = [{ kind: 'ssh', addr: d.host, port: d.port, seen: 0 }]; moved = true; }
+      if (moved || loaded.month !== session.month) save(); // re-encrypt with this month's key
       if (gate.pending) { gate.pending = false; fs.writeFileSync(GATE, JSON.stringify(gate, null, 1)); }
       return json(200, { ok: true });
     }
     if (!session) return json(403, { error: 'Locked.' });
     if (rel === 'api/lock') { session = null; return json(200, { ok: true }); }
+    if (rel === 'api/pick') {
+      const d = find((await body(q)).id); if (!d) return json(404, { error: 'No such device.' });
+      const ep = await pick(d);
+      if (ep) { ep.seen = Date.now(); save(); }
+      lastSeenPick[d.id] = { ep, until: Date.now() + 5000 };
+      return json(200, { kind: ep ? ep.kind : 'ssh' });
+    }
     if (rel === 'api/device') {
       const { id, name, host, user, port } = await body(q);
       if (!NAME.test(name || '') || !WORD.test(host || '') || !WORD.test(user || '') || !PORT.test(String(port || ''))) return json(400, { error: 'Check the fields: name, address, user and port.' });
       if (id) { const d = find(id); if (!d) return json(404, { error: 'No such device.' }); Object.assign(d, { name, host, user, port: +port }); }
-      else session.devices.push({ id: randomBytes(4).toString('hex'), name, host, user, port: +port, vuser: '', pass: '' });
+      else session.devices.push({ id: randomBytes(4).toString('hex'), name, host, user, port: +port, vuser: '', pass: '', endpoints: [{ kind: 'direct', addr: host, port: +port, seen: 0 }, { kind: 'ssh', addr: host, port: +port, seen: 0 }] });
       save(); return json(200, { ok: true });
     }
     if (rel === 'api/device/remove') { const { id } = await body(q); const i = session.devices.findIndex((d) => d.id === id); if (i < 0) return json(404, { error: 'No such device.' }); session.devices.splice(i, 1); save(); return json(200, { ok: true }); }
@@ -77,9 +111,10 @@ const server = http.createServer(async (q, r) => {
 async function body(q) { const d = await new Promise((res) => { let s = ''; q.on('data', (c) => { if ((s += c).length > 1e5) q.destroy(); }); q.on('end', () => res(s)); }); try { return JSON.parse(d || '{}'); } catch { return {}; } }
 
 // what carries the screen: ssh's standard input and output to the device's port 5900, or a plain connection in tests (TARGET=host:port)
-function open(d) {
+function open(d, ep) {
+  if (ep && ep.kind !== 'ssh') { const s = net.connect(+ep.port, ep.addr); return { in: s, out: s, end: () => s.destroy(), on: (f) => { s.on('error', (e) => f(e.message)); s.on('close', () => f('')); } }; }
   if (process.env.TARGET) { const [h, p] = process.env.TARGET.split(':'), s = net.connect(+p, h); return { in: s, out: s, end: () => s.destroy(), on: (f) => { s.on('error', (e) => f(e.message)); s.on('close', () => f('')); } }; }
-  const c = spawn(SSH, ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-W', '127.0.0.1:' + d.port, d.user + '@' + d.host], { windowsHide: true });
+  const c = spawn(SSH, ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-W', '127.0.0.1:' + (ep ? ep.port : d.port), d.user + '@' + (ep ? ep.addr : d.host)], { windowsHide: true });
   let err = ''; c.stderr.on('data', (x) => { err = (err + x).slice(-400); }); c.stdin.on('error', () => {});
   return { in: c.stdin, out: c.stdout, end: () => c.kill(), on: (f) => { c.on('error', (e) => f(e.message)); c.on('close', () => f(err)); } };
 }
@@ -94,7 +129,8 @@ server.on('upgrade', (q, s, head) => {
     if (what === 'alive') { windows++; clearTimeout(bye); ws.on('close', () => { if (--windows === 0) bye = setTimeout(() => process.exit(0), 10000); }); return; }
     const d = find(u.searchParams.get('d'));
     if (!d) return ws.close(1011, 'Unknown device');
-    const t = open(d); let done = false;
+    const cached = lastSeenPick[d.id];
+    const t = open(d, cached && cached.until > Date.now() ? cached.ep : null); let done = false;
     t.out.on('data', (x) => { if (ws.readyState === 1) { ws.send(x); if (ws.bufferedAmount > 8e6) { t.out.pause(); const i = setInterval(() => { if (ws.bufferedAmount < 1e6 || ws.readyState !== 1) { clearInterval(i); t.out.resume(); } }, 5); } } });
     ws.on('message', (x) => { if (!done) t.in.write(x); }); ws.on('close', () => { done = true; t.end(); });
     t.on((why) => { if (!done) { done = true; ws.close(1011, Buffer.from(why.trim().split('\n').pop() || 'The device closed the connection').subarray(0, 120).toString('utf8').replace(/\ufffd+$/, '')); } });

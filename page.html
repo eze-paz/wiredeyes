@@ -44,6 +44,7 @@
   <div id="v-devices" class="card" hidden>
     <div class="row"><h1>Devices</h1><button id="lock" class="link" type="button">Lock</button></div>
     <ul id="list"></ul>
+    <div id="nearby-box" hidden><p class="msg">Nearby, on this network:</p><ul id="nearby"></ul></div>
     <details><summary>Add a device</summary>
       <div class="card" style="width:auto; margin-top:10px">
         <label>Name <input id="nd-name" autocomplete="off" spellcheck="false" placeholder="Living room PC"></label>
@@ -52,7 +53,7 @@
         <label>VNC port <input id="nd-port" value="5900" autocomplete="off" spellcheck="false"></label>
         <button id="nd-add" class="go">Add</button>
         <p class="msg" id="m-devices" role="status"></p></div></details></div>
-  <div id="v-form" class="card" hidden><h1 id="ftitle">Sign in</h1><p id="msg" class="msg" role="status">Connecting…</p>
+  <div id="v-form" class="card" hidden><div class="row"><h1 id="ftitle">Sign in</h1><span id="via" class="meta"></span></div><p id="msg" class="msg" role="status">Connecting…</p>
     <form id="f"><label>Username <input id="user" autocomplete="off" spellcheck="false"></label>
     <label>Password <input id="pass" type="password" autocomplete="off"></label>
     <label class="show"><input id="show" type="checkbox"> Show password</label>
@@ -69,17 +70,21 @@ const api = async (p, b) => { const o = b ? { method: 'POST', headers: { 'conten
 const show = (v) => ['setup', 'gate', 'devices', 'form'].forEach((x) => $('v-' + x).hidden = x !== v);
 const say = (id, t, bad) => { const e = $(id); e.textContent = t; e.className = 'msg' + (bad ? ' bad' : ''); };
 new WebSocket(ws + 'alive');
+setInterval(() => { if (!$('v-devices').hidden) refresh(); }, 10000);
 let rfb, cur = null, creds = null, ready = false, wanted = false, shown = false, reason = '', leaving = false;
 
 // ---- device list ----
-function renderDevices(devs) {
+const VIA = { direct: 'via local network', wg: 'via the tunnel', ssh: 'via SSH tunnel' };
+const ago = (t) => !t ? 'never seen' : t > Date.now() - 90000 ? 'on this network' : 'last seen ' + new Date(t).toLocaleString();
+function renderDevices(devs, nearby) {
   const l = $('list'); l.replaceChildren();
   for (const d of devs) {
     const li = document.createElement('li');
     li.innerHTML = '<div class="row"><span class="name"></span><span class="meta"></span></div><div class="meta"></div><div class="btns"><button class="go small" type="button">Connect</button><button class="link small" type="button">Forget password</button><button class="link small" type="button">Remove</button></div>';
     li.querySelector('.name').textContent = d.name;
     li.querySelectorAll('.meta')[0].textContent = d.hasPass ? 'password saved' : '';
-    li.querySelectorAll('.meta')[1].textContent = d.user + '@' + d.host + ':' + d.port;
+    const eps = (d.endpoints || []).map((e) => e.addr + ':' + e.port + ' (' + ago(e.seen) + ')').join(' · ');
+    li.querySelectorAll('.meta')[1].textContent = (d.user + '@' + d.host + ':' + d.port + (eps ? ' · ' + eps : ''));
     const [c, f, rm] = li.querySelectorAll('button');
     c.addEventListener('click', () => openDevice(d));
     f.hidden = !d.hasPass;
@@ -88,13 +93,29 @@ function renderDevices(devs) {
     l.append(li);
   }
 }
-const refresh = async () => renderDevices((await api('api/state')).devices);
+const renderNearby = (devs, nearby) => {
+  const known = new Set(devs.flatMap((d) => (d.endpoints || []).map((e) => e.addr)));
+  const fresh = nearby.filter((n) => !known.has(n.host));
+  $('nearby-box').hidden = !fresh.length;
+  const l = $('nearby'); l.replaceChildren();
+  for (const n of fresh) {
+    const li = document.createElement('li');
+    li.innerHTML = '<div class="row"><span class="name"></span><button class="go small" type="button">Add</button></div><div class="meta"></div>';
+    li.querySelector('.name').textContent = n.name;
+    li.querySelectorAll('.meta')[0].textContent = n.host + ':' + n.port;
+    li.querySelector('button').addEventListener('click', () => { document.querySelector('#v-devices details').open = true; $('nd-name').value = n.name; $('nd-host').value = n.host; $('nd-port').value = n.port; $('nd-user').focus(); });
+    l.append(li);
+  }
+};
+const refresh = async () => { const st = await api('api/state'); renderDevices(st.devices, st.nearby || []); };
 
 // ---- viewer ----
 function sayForm(t, bad) { $('msg').textContent = t; $('msg').className = 'msg' + (bad ? ' bad' : ''); }
 function sendLogin() { wanted = false; sayForm('Signing in… A wrong password can take a few seconds to be refused.'); rfb.sendCredentials({ username: $('user').value, password: $('pass').value }); $('go').disabled = true; }
 async function openDevice(d) {
   cur = d; creds = d.hasPass ? await api('api/creds?id=' + d.id) : null;
+  const via = await api('api/pick', { id: d.id });
+  $('via').textContent = VIA[via.kind] || '';
   $('ftitle').textContent = d.name; show('form'); $('box').hidden = false;
   $('user').value = (creds && creds.user) || d.vuser || ''; $('pass').value = (creds && creds.pass) || '';
   sayForm('Connecting to ' + d.name + '…');
@@ -135,6 +156,6 @@ $('nd-add').addEventListener('click', async () => {
 (async () => { const st = await api('api/state');
   if (st.mode === 'setup') { $('qr').src = base + 'qr.png'; show('setup'); }
   else if (st.mode === 'gate') show('gate');
-  else { renderDevices(st.devices); show('devices'); } })();
+  else { renderDevices(st.devices, st.nearby || []); show('devices'); } })();
 window.__rfb = () => rfb;
 </script></html>

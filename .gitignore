@@ -4,3 +4,6 @@ gate.json
 devices.json
 test-devices.json
 shot-*.png
+debug.log
+testlog.txt
+testerr.txt

@@ -19,8 +19,16 @@ passwords.
 
 Add any device from the list. Each one needs:
 
-- **ssh working with a key, no password asked** — the screen travels inside that ssh.
+- **ssh working with a key, no password asked** — the ssh tunnel is the fallback path.
 - **a screen-sharing server on port 5900.**
+
+A device is an identity, not an address. Each connection tries every way of reaching it at once and
+takes the first that answers, so two devices on the same network talk directly instead of detouring
+through the internet; if no direct path answers, the ssh tunnel carries the screen. The app says
+which path it took ("via local network" / "via SSH tunnel"). Devices seen on the current network are
+also offered from a "Nearby" list found by browsing the network's screen-sharing announcements
+(mDNS) — they are only suggestions, and adding one still needs your ssh key on it. A future tunnel
+hub (WireGuard) slots in as just another endpoint kind.
 
 - **Mac:** turn on Screen Sharing; ssh is on when Remote Login is on. Port 5900 out of the box.
 - **Windows:** Settings → System → For developers → enable "OpenSSH Server"; install TightVNC Server
@@ -32,4 +40,5 @@ connection signs in by itself. "Forget password" removes them.
 ## Tests
 
 `node test-gate.mjs` checks the monthly code and the encrypted file. `node test.mjs` drives the real
-page in a headless browser against a fake device. Both leave the folder as they found it.
+page in a headless browser against a fake device, covering both paths (a reachable LAN endpoint and
+the ssh fallback). Both leave the folder as they found it.
