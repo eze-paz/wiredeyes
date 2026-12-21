@@ -7,7 +7,7 @@ import http from 'node:http'; import fs from 'node:fs'; import path from 'node:p
 import { randomBytes } from 'node:crypto'; import { spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import QRCode from 'qrcode';
-import { base32, base32decode, totp, verify, monthIndex, loadDevices, saveDevices } from './gate.mjs';
+import { base32, base32decode, totp, totp30, verify, monthIndex, loadDevices, saveDevices } from './gate.mjs';
 import { Bonjour } from 'bonjour-service';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), SSH = 'C:/Windows/System32/OpenSSH/ssh.exe';
